@@ -142,7 +142,9 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
-
+        with:
+          packages: plataform-tools
+          
       - name: Install Gradle
         uses: gradle/actions/setup-gradle@v4
         with:

@@ -1,0 +1,164 @@
+name: Build Android APKs
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "main" ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Gerar arquivos do projeto Android
+        run: |
+          mkdir -p android
+          cat > android/settings.gradle.kts <<'EOF_0'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }
+          rootProject.name = "RemoteControl"
+          include(":controller", ":host")
+          EOF_0
+          mkdir -p android
+          cat > android/build.gradle.kts <<'EOF_1'
+          plugins {
+              id("com.android.application") version "8.7.3" apply false
+              id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+          }
+          EOF_1
+          mkdir -p android
+          cat > android/gradle.properties <<'EOF_2'
+          org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          EOF_2
+          mkdir -p android/host
+          cat > android/host/build.gradle.kts <<'EOF_3'
+          plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
+          android { namespace="com.example.remotehost"; compileSdk=35
+           defaultConfig { applicationId="com.example.remotehost"; minSdk=26; targetSdk=35; versionCode=1; versionName="0.1" } }
+          dependencies { implementation("com.squareup.okhttp3:okhttp:4.12.0") }
+          EOF_3
+          mkdir -p android/controller
+          cat > android/controller/build.gradle.kts <<'EOF_4'
+          plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
+          android { namespace="com.example.remotecontroller"; compileSdk=35
+           defaultConfig { applicationId="com.example.remotecontroller"; minSdk=26; targetSdk=35; versionCode=1; versionName="0.1" } }
+          dependencies { implementation("com.squareup.okhttp3:okhttp:4.12.0") }
+          EOF_4
+          mkdir -p android/host/src/main
+          cat > android/host/src/main/AndroidManifest.xml <<'EOF_5'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android"><uses-permission android:name="android.permission.INTERNET"/><application android:theme="@android:style/Theme.Material.Light.NoActionBar" android:label="RemoteHost"><activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity></application></manifest>
+          EOF_5
+          mkdir -p android/controller/src/main
+          cat > android/controller/src/main/AndroidManifest.xml <<'EOF_6'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android"><uses-permission android:name="android.permission.INTERNET"/><application android:theme="@android:style/Theme.Material.Light.NoActionBar" android:label="RemoteControl"><activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity></application></manifest>
+          EOF_6
+          mkdir -p android/host/src/main/java/com/example/remotehost
+          cat > android/host/src/main/java/com/example/remotehost/MainActivity.kt <<'EOF_7'
+          package com.example.remotehost
+          import android.app.Activity
+          import android.os.Bundle
+          import android.widget.*
+          import okhttp3.*
+          import org.json.JSONObject
+
+          class MainActivity: Activity() {
+           private val SERVER_URL = "ws://10.0.2.2:8080" // configure para seu servidor WSS
+           private val client=OkHttpClient()
+           private var socket:WebSocket?=null
+           private var pending=false
+           private lateinit var status:TextView
+           private lateinit var codeView:TextView
+           override fun onCreate(savedInstanceState:Bundle?){
+            super.onCreate(savedInstanceState)
+            val l=LinearLayout(this).apply{orientation=1;setPadding(30,40,30,30)}
+            l.addView(TextView(this).apply{text="RemoteHost — Aparelho controlado";textSize=22f})
+            codeView=TextView(this).apply{text="Código: —";textSize=20f};l.addView(codeView)
+            status=TextView(this).apply{text="Nenhuma sessão";textSize=16f};l.addView(status)
+            l.addView(Button(this).apply{text="Gerar código";setOnClickListener{startHost()}})
+            l.addView(Button(this).apply{text="Aprovar conexão";setOnClickListener{if(pending)socket?.send("{\"type\":\"approve\"}") else status.text="Nenhum pedido pendente"}})
+            l.addView(Button(this).apply{text="Recusar / encerrar";setOnClickListener{socket?.send("{\"type\":\"reject\"}");socket?.close(1000,"Fim");pending=false;status.text="Sessão encerrada"}})
+            setContentView(l)
+           }
+           private fun startHost(){
+            socket=client.newWebSocket(Request.Builder().url(SERVER_URL).build(),object:WebSocketListener(){
+             override fun onOpen(ws:WebSocket,response:Response){ws.send("{\"type\":\"create\"}")}
+             override fun onMessage(ws:WebSocket,text:String){runOnUiThread{
+              val m=JSONObject(text);when(m.optString("type")){
+               "created"->{codeView.text="Código: ${m.optString("code")}";status.text="Aguardando pedido"}
+               "request"->{pending=true;status.text="Pedido recebido. Confira antes de aprovar."}
+               "ended"->{pending=false;status.text="A outra pessoa desconectou"}
+              }
+             }}
+             override fun onFailure(ws:WebSocket,t:Throwable,r:Response?){runOnUiThread{status.text="Falha: ${t.message}"}}
+            })
+           }
+          }
+          EOF_7
+          mkdir -p android/controller/src/main/java/com/example/remotecontroller
+          cat > android/controller/src/main/java/com/example/remotecontroller/MainActivity.kt <<'EOF_8'
+          package com.example.remotecontroller
+          import android.app.Activity
+          import android.os.Bundle
+          import android.widget.*
+          import okhttp3.*
+          import org.json.JSONObject
+
+          class MainActivity: Activity() {
+           private val SERVER_URL = "ws://10.0.2.2:8080" // configure para seu servidor WSS
+           private val client=OkHttpClient()
+           private var socket:WebSocket?=null
+           private lateinit var code:EditText
+           private lateinit var status:TextView
+           override fun onCreate(savedInstanceState:Bundle?){
+            super.onCreate(savedInstanceState)
+            val l=LinearLayout(this).apply{orientation=1;setPadding(30,40,30,30)}
+            l.addView(TextView(this).apply{text="RemoteControl — Controlador";textSize=22f})
+            code=EditText(this).apply{hint="Código de 6 dígitos";inputType=2};l.addView(code)
+            l.addView(Button(this).apply{text="Conectar";setOnClickListener{connect()}})
+            status=TextView(this).apply{text="Aguardando";textSize=16f};l.addView(status)
+            l.addView(Button(this).apply{text="Encerrar";setOnClickListener{socket?.send("{\"type\":\"end\"}");socket?.close(1000,"Fim");status.text="Sessão encerrada"}})
+            setContentView(l)
+           }
+           private fun connect(){
+            socket=client.newWebSocket(Request.Builder().url(SERVER_URL).build(),object:WebSocketListener(){
+             override fun onOpen(ws:WebSocket,response:Response){ws.send(JSONObject().put("type","join").put("code",code.text.toString()).toString())}
+             override fun onMessage(ws:WebSocket,text:String){runOnUiThread{
+              val m=JSONObject(text);status.text=when(m.optString("type")){"waiting"->"Aguardando aprovação no outro celular";"approved"->"Aprovado. Vídeo/controle ainda não integrado";"rejected"->"Pedido recusado";"error"->m.optString("message");"ended"->"Sessão encerrada";else->m.optString("type")}
+             }}
+             override fun onFailure(ws:WebSocket,t:Throwable,r:Response?){runOnUiThread{status.text="Falha: ${t.message}"}}
+            })
+           }
+          }
+          EOF_8
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build both debug APKs
+        run: gradle -p android :controller:assembleDebug :host:assembleDebug
+
+      - name: Upload Controller APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: RemoteControl-controller
+          path: android/controller/build/outputs/apk/debug/*.apk
+
+      - name: Upload Host APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: RemoteHost-host
+          path: android/host/build/outputs/apk/debug/*.apk
